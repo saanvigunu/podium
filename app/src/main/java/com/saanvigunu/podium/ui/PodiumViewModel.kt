@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.pico.spatial.core.ecs.Entity
 import com.saanvigunu.podium.audio.PracticeRecorder
 import com.saanvigunu.podium.audio.SpeechAnalyzer
+import com.saanvigunu.podium.coach.CoachClient
+import com.saanvigunu.podium.coach.CoachConfig
+import com.saanvigunu.podium.coach.CoachSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,8 +44,40 @@ class PodiumViewModel(app: Application) : AndroidViewModel(app) {
     private val _stageVersion = MutableStateFlow(0)
     val stageVersion: StateFlow<Int> = _stageVersion
 
+    private val _coachConfig = MutableStateFlow(CoachSettings.load(app))
+    val coachConfig: StateFlow<CoachConfig> = _coachConfig
+
+    private val _coachState = MutableStateFlow("")
+    val coachState: StateFlow<String> = _coachState
+
     private var timerJob: Job? = null
     private var recorder: PracticeRecorder? = null
+    private var lastMetricsSummary: String = ""
+
+    fun saveCoachConfig(config: CoachConfig) {
+        CoachSettings.save(getApplication(), config)
+        _coachConfig.value = config
+    }
+
+    fun requestCoachFeedback(transcript: String) {
+        val config = _coachConfig.value
+        if (!config.isConfigured) {
+            _coachState.value = "Add an API key in settings to use the AI coach. Local analysis above always works offline."
+            return
+        }
+        if (lastMetricsSummary.isEmpty()) {
+            _coachState.value = "Finish a practice session first."
+            return
+        }
+        _coachState.value = "loading"
+        viewModelScope.launch {
+            _coachState.value = try {
+                CoachClient.requestFeedback(config, lastMetricsSummary, transcript)
+            } catch (e: Exception) {
+                "AI coach unavailable: ${e.message?.take(160) ?: "unknown error"}"
+            }
+        }
+    }
 
     fun setAudienceSize(n: Int) {
         _audienceSize.value = n
@@ -78,6 +113,9 @@ class PodiumViewModel(app: Application) : AndroidViewModel(app) {
                 r?.let { SpeechAnalyzer.analyze(it.frameRms) }
             }
             if (metrics != null && dur > 0) {
+                lastMetricsSummary =
+                    "Session length ${dur}s; speaking time %.0fs; %d pauses of 500ms or longer; volume-variability score %.2f (low=monotone, high=very dynamic)."
+                        .format(metrics.speakingSec, metrics.pauseCount, metrics.energyVariability)
                 val summary = buildString {
                     append("You spoke for %.0f of %d seconds.".format(metrics.speakingSec, dur))
                     if (metrics.pauseCount > 0) append(" ${metrics.pauseCount} pauses (500ms+).")

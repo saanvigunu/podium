@@ -1,3 +1,4 @@
+import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -20,14 +21,32 @@ android {
         vectorDrawables { useSupportLibrary = true }
         ndk { abiFilters.add("arm64-v8a") }
     }
+    signingConfigs {
+        create("release") {
+            val lp = Properties()
+            val lf = rootProject.file("local.properties")
+            if (lf.exists()) lf.inputStream().use { lp.load(it) }
+            storeFile = rootProject.file("podium.keystore")
+            keyAlias = "podium"
+            storePassword = lp.getProperty("RELEASE_STORE_PASSWORD", "")
+            keyPassword = lp.getProperty("RELEASE_KEY_PASSWORD", "")
+        }
+    }
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false // R8 needs more RAM than this build box has
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (rootProject.file("podium.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
+    }
+    @Suppress("DEPRECATION")
+    dexOptions {
+        javaMaxHeapSize = "700m"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
